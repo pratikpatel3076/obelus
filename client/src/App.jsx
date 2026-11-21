@@ -20,6 +20,14 @@ export default function App() {
   const paperRef = useRef(null);
 
   const truth = paper?.truth || [];
+  const doubtful = useMemo(() => {
+    const findings = (data.chainFinal || data.chainRaw || data.baseline)?.findings || [];
+    const ids = new Set();
+    for (const f of findings) {
+      for (const id of f.evidence_blocks || []) ids.add(normId(id));
+    }
+    return ids;
+  }, [data.chainFinal, data.chainRaw, data.baseline]);
   const metrics = useMemo(() => {
     const out = {};
     for (const m of MODES) {
@@ -62,12 +70,23 @@ export default function App() {
       <div className="grid">
         <section className="paper" ref={paperRef}>
           <h2>{paper ? paper.name : 'Paper'} {paper && <small>{paper.blocks.length} blocks</small>}</h2>
-          {!paper && <p className="muted">Load a paper to see its numbered blocks here.</p>}
+          {!paper && (
+            <div className="empty">
+              <div className="empty-mark" aria-hidden="true">÷</div>
+              <p>Load a paper to see its numbered blocks here.</p>
+              <p className="empty-note">Doubtful passages get a ÷ in the margin.</p>
+            </div>
+          )}
           {paper?.blocks.map((b) => {
             const isTruth = reveal && truth.some((t) => t.block === b.id);
+            const isDoubtful = doubtful.has(normId(b.id));
             return (
-              <div key={b.id} id={'blk-' + b.id} className={'block' + (active.includes(b.id) ? ' active' : '') + (isTruth ? ' planted' : '')}>
-                <span className="bid">[{b.id}]</span>{isTruth && <span className="tag">planted</span>}
+              <div key={b.id} id={'blk-' + b.id} className={'block' + (active.includes(b.id) ? ' active' : '') + (isTruth ? ' planted' : '') + (isDoubtful ? ' doubtful' : '')}>
+                <span className="gutter">
+                  <span className="bid">[{b.id}]</span>
+                  {isDoubtful && <span className="mark" title="Cited by a finding">÷</span>}
+                  {isTruth && <span className="tag">planted</span>}
+                </span>
                 <pre>{b.text}</pre>
               </div>
             );
