@@ -9,7 +9,7 @@ const MODES = [
 ];
 
 export default function App() {
-  const [tab, setTab] = useState('load');
+  const [tab, setTab] = useState('run');
   const [paper, setPaper] = useState(null);
   const [data, setData] = useState({ baseline: null, claims: null, chainRaw: null, chainFinal: null, analysis: null });
   const [excluded, setExcluded] = useState({ baseline: [], chainRaw: [], chainFinal: [] });
@@ -94,17 +94,52 @@ export default function App() {
         </section>
         <section className="work">
           <nav>
-            {[['load', '1 Load'], ['baseline', '2 Baseline'], ['chain', '3 Chain'], ['analysis', '4 Audited analysis'], ['score', '5 Findings & score'], ['results', '6 All runs']].map(([k, l]) => (
+            {[['audit', 'Audit'], ['run', 'Run'], ['lab', 'Lab']].map(([k, l]) => (
               <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
             ))}
           </nav>
           {msg && <div className="msg" onClick={() => setMsg('')}>{msg}</div>}
-          {tab === 'load' && <Load onLoaded={(p) => { setPaper(p); setData({ baseline: null, claims: null, chainRaw: null, chainFinal: null, analysis: null }); setExcluded({ baseline: [], chainRaw: [], chainFinal: [] }); setActive([]); setTab('baseline'); }} setMsg={setMsg} paper={paper} reveal={reveal} setReveal={setReveal} />}
-          {tab === 'baseline' && <Baseline paper={paper} value={data.baseline} onChange={(v) => setData({ ...data, baseline: v })} setMsg={setMsg} />}
-          {tab === 'chain' && <Chain paper={paper} data={data} setData={setData} setMsg={setMsg} />}
-          {tab === 'analysis' && <Analysis paper={paper} data={data} focusBlocks={focusBlocks} active={active} />}
-          {tab === 'score' && <Score paper={paper} data={data} metrics={metrics} mode={mode} setMode={setMode} excluded={excluded} setExcluded={setExcluded} focusBlocks={focusBlocks} active={active} onSave={onSave} reveal={reveal} />}
-          {tab === 'results' && <Results />}
+          {tab === 'run' && (
+            <div className="view-stack">
+              <section className="view-section">
+                <Load onLoaded={(p) => { setPaper(p); setData({ baseline: null, claims: null, chainRaw: null, chainFinal: null, analysis: null }); setExcluded({ baseline: [], chainRaw: [], chainFinal: [] }); setActive([]); setTab('run'); }} setMsg={setMsg} paper={paper} reveal={reveal} setReveal={setReveal} />
+              </section>
+              <section className="view-section">
+                <Baseline paper={paper} value={data.baseline} onChange={(v) => setData({ ...data, baseline: v })} setMsg={setMsg} />
+              </section>
+              <section className="view-section">
+                <Chain paper={paper} data={data} setData={setData} setMsg={setMsg} />
+              </section>
+              {(data.baseline || data.chainRaw || data.chainFinal) && <button className="link" onClick={() => setTab('audit')}>Open Audit →</button>}
+            </div>
+          )}
+          {tab === 'audit' && (
+            <div className="view-stack">
+              <section className="view-section">
+                <ScoreFindings paper={paper} data={data} metrics={metrics} mode={mode} setMode={setMode} excluded={excluded} setExcluded={setExcluded} focusBlocks={focusBlocks} active={active} />
+              </section>
+              <section className="view-section">
+                <Analysis paper={paper} data={data} focusBlocks={focusBlocks} active={active} />
+              </section>
+            </div>
+          )}
+          {tab === 'lab' && (
+            <div className="view-stack">
+              <section className="view-section">
+                <ScoreMetrics paper={paper} metrics={metrics} mode={mode} setMode={setMode} onSave={onSave}>
+                  {paper?.planted && (
+                    <div className="truth">
+                      <label><input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} /> Reveal planted errors ({paper.truth.length})</label>
+                      {reveal && paper.truth.map((t) => <p key={t.id}><b>{t.id}</b> in [{t.block}]: {t.description}</p>)}
+                    </div>
+                  )}
+                </ScoreMetrics>
+              </section>
+              <section className="view-section">
+                <Results />
+              </section>
+            </div>
+          )}
         </section>
       </div>
     </div>
@@ -196,11 +231,61 @@ function Chain({ paper, data, setData, setMsg }) {
   );
 }
 
-function Score({ paper, data, metrics, mode, setMode, excluded, setExcluded, focusBlocks, active, onSave, reveal }) {
+function ScoreFindings({ paper, data, metrics, mode, setMode, excluded, setExcluded, focusBlocks, active }) {
   if (!paper) return <p className="muted">Load a paper first.</p>;
   const findings = data[mode]?.findings || [];
   const labels = metrics[mode]?.labels || {};
+  const blockById = new Map(paper.blocks.map((b) => [normId(b.id), b]));
   const toggle = (id) => setExcluded({ ...excluded, [mode]: excluded[mode].includes(id) ? excluded[mode].filter((x) => x !== id) : [...excluded[mode], id] });
+  return (
+    <div>
+      <nav>
+        {MODES.map((m) => (
+          <button key={m.key} className={mode === m.key ? 'on' : ''} disabled={!data[m.key]?.findings} onClick={() => setMode(m.key)}>{m.label}</button>
+        ))}
+      </nav>
+      <h3>{MODES.find((m) => m.key === mode).label}: {findings.length} findings</h3>
+      {findings.map((f) => {
+        const cited = [...new Set((f.evidence_blocks || []).map(normId))];
+        const pair = cited.length >= 2 ? cited.slice(0, 2) : [];
+        return (
+          <div key={f.id} className={'finding ' + (labels[f.id] || '')} onClick={() => focusBlocks(f.evidence_blocks || [])}>
+            <div className="top">
+              <b>{f.id}</b> <span className="chip">{f.type}</span> <span className="chip">{f.confidence}</span>
+              {(f.evidence_blocks || []).map((e) => <span key={e} className={'chip blk' + (active.includes(normId(e)) ? ' on' : '')}>{normId(e)}</span>)}
+              {paper.planted && <span className={'badge ' + labels[f.id]}>{labels[f.id]}</span>}
+              <QuoteBadge f={f} blocks={paper.blocks} />
+            </div>
+            <p>{f.claim}</p>
+            {pair.length === 2 && (
+              <div className="evidence-pair">
+                {pair.map((id, i) => {
+                  const block = blockById.get(id);
+                  return (
+                    <div className="evidence-col" key={id + '-' + i}>
+                      <span className="bid">[{id}]</span>
+                      <p>{block ? block.text : 'Block not found.'}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {(f.quotes || []).map((q, i) => <blockquote key={i}>{q}</blockquote>)}
+            <label onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={excluded[mode].includes(f.id)} onChange={() => toggle(f.id)} /> genuine problem in the original paper</label>
+          </div>
+        );
+      })}
+      {mode === 'chainFinal' && data.chainFinal?.rejected?.length > 0 && (
+        <details><summary>{data.chainFinal.rejected.length} rejected by the verifier</summary>
+          {data.chainFinal.rejected.map((r) => <p key={r.id}><b>{r.id}</b> {r.reason}</p>)}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ScoreMetrics({ paper, metrics, mode, setMode, onSave, children }) {
+  if (!paper) return <p className="muted">Load a paper first.</p>;
   return (
     <div>
       <table className="metrics">
@@ -213,26 +298,8 @@ function Score({ paper, data, metrics, mode, setMode, excluded, setExcluded, foc
             </tr>); })}
         </tbody>
       </table>
-      <p className="muted">Click a row to list its findings. Click a finding to highlight its evidence in the paper. Tick "genuine" for a real problem in the original paper so it is not counted as a false alarm.</p>
-      <h3>{MODES.find((m) => m.key === mode).label}: {findings.length} findings</h3>
-      {findings.map((f) => (
-        <div key={f.id} className={'finding ' + (labels[f.id] || '')} onClick={() => focusBlocks(f.evidence_blocks || [])}>
-          <div className="top">
-            <b>{f.id}</b> <span className="chip">{f.type}</span> <span className="chip">{f.confidence}</span>
-            {(f.evidence_blocks || []).map((e) => <span key={e} className={'chip blk' + (active.includes(normId(e)) ? ' on' : '')}>{normId(e)}</span>)}
-            {paper.planted && <span className={'badge ' + labels[f.id]}>{labels[f.id]}</span>}
-            <QuoteBadge f={f} blocks={paper.blocks} />
-          </div>
-          <p>{f.claim}</p>
-          {(f.quotes || []).map((q, i) => <blockquote key={i}>{q}</blockquote>)}
-          <label onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={excluded[mode].includes(f.id)} onChange={() => toggle(f.id)} /> genuine problem in the original paper</label>
-        </div>
-      ))}
-      {mode === 'chainFinal' && data.chainFinal?.rejected?.length > 0 && (
-        <details><summary>{data.chainFinal.rejected.length} rejected by the verifier</summary>
-          {data.chainFinal.rejected.map((r) => <p key={r.id}><b>{r.id}</b> {r.reason}</p>)}
-        </details>
-      )}
+      <p className="muted">Click a row to choose which run the Audit tab shows. Tick "genuine" in Audit for real problems in the original paper.</p>
+      {children}
       <button className="primary" onClick={onSave}>Save run + download JSON</button>
     </div>
   );
@@ -244,7 +311,7 @@ function Results() {
   React.useEffect(() => { listRuns().then(setRuns).catch((e) => setErr(e.message)); }, []);
   if (err) return <p className="muted">{err}</p>;
   if (!runs) return <p className="muted">Loading...</p>;
-  if (!runs.length) return <p className="muted">No saved runs yet. Save one from tab 4.</p>;
+  if (!runs.length) return <p className="muted">No saved runs yet. Save one from Lab.</p>;
   // Recomputed here with the current strict scorer and no "genuine" exclusions, so every run is scored the same way.
   const scoreOf = (r, key) => (r[key] && r.truth ? score(r[key], r.truth) : r.metrics?.[key]);
   const avg = (key, field) => {
@@ -285,7 +352,7 @@ const STATUS_LABEL = { clean: 'no conflict found', disputed: 'DISPUTED', not_sta
 
 export function Analysis({ paper, data, focusBlocks, active }) {
   if (!paper) return <p className="muted">Load a paper first.</p>;
-  if (!data.analysis) return <p className="muted">Run stage 4 in tab 3 to see the structured analysis with audit badges.</p>;
+  if (!data.analysis) return <p className="muted">Run stage 4 in Run to see the structured analysis with audit badges.</p>;
   const confirmed = (data.chainFinal || data.chainRaw)?.findings || [];
   const a = data.analysis.json.analysis || {};
   const all = FIELDS.flatMap(([k]) => a[k] || []);
