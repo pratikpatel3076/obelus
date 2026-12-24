@@ -4,6 +4,7 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 const pdf = require('pdf-parse');
 const { chunk, plantErrors, blockOf } = require('./lib/text');
@@ -78,8 +79,11 @@ app.post('/api/prompt', (req, res) => {
 
 app.post('/api/runs', async (req, res) => {
   const run = req.body;
-  const safe = String(run.paper || 'run').replace(/[^a-z0-9._-]+/gi, '_').slice(0, 60);
-  const file = path.join(RUNS_DIR, `${safe}_seed${run.seed ?? 0}.json`);
+  const paper = String(run.paper || 'run');
+  let safe = paper.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 60);
+  // Titles that lose letters above get a short code of the full title, so they never share a file.
+  if (/[^\x20-\x7e]/.test(paper) || paper.length > 60) safe += `_${createHash('sha256').update(paper).digest('hex').slice(0, 8)}`;
+  const file = path.join(RUNS_DIR, `${safe}_seed${Number(run.seed) || 0}.json`);
   fs.writeFileSync(file, JSON.stringify(run, null, 2));
   if (RunModel) RunModel.create(run).catch((e) => console.error('Mongo save:', e.message));
   res.json({ saved: path.basename(file) });

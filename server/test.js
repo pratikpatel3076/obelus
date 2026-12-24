@@ -47,3 +47,44 @@ const ls = a.text.split('\n');
 const k = ls.findIndex((l) => l.includes('best-performing model reported to date'));
 assert.ok(/[.!?]$/.test(ls[k - 1].trim()), 'planted claim must not cut a sentence');
 console.log('OK:', a.truth.map((t) => `${t.id} ${t.type} ${t.original}->${t.tampered}`).join(' | '));
+
+// Saving a run must never write outside the runs folder, whatever the request says.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const server = require('./index').listen(0, '127.0.0.1', async () => {
+  const victim = `obelus-escape-${process.pid}`;
+  const up = path.relative(path.join(__dirname, 'runs'), os.tmpdir()).split(path.sep).join('/');
+  const saved = [];
+  try {
+    for (const seed of [`/../${up}/${victim}`, 987654]) {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/runs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paper: 'obelus-self-test', seed }),
+      });
+      saved.push((await res.json()).saved);
+    }
+    assert.ok(!fs.existsSync(path.join(os.tmpdir(), `${victim}.json`)), 'a run was written outside the runs folder');
+    assert.strictEqual(saved[1], 'obelus-self-test_seed987654.json');
+    // Different papers must not share one file, whatever script or length the title has.
+    const long = 'obelus-self-test '.repeat(5);
+    for (const paper of ['信用违约预测', 'ऋण चूक पूर्वानुमान', `${long}part one`, `${long}part two`]) {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/runs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paper, seed: 987654 }),
+      });
+      saved.push((await res.json()).saved);
+    }
+    assert.strictEqual(new Set(saved.slice(2)).size, 4, 'papers overwrote each other: ' + saved.slice(2));
+    console.log('OK: runs stay inside the runs folder');
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  } finally {
+    fs.rmSync(path.join(os.tmpdir(), `${victim}.json`), { force: true });
+    for (const f of saved) fs.rmSync(path.join(__dirname, 'runs', f), { force: true });
+    server.close();
+  }
+});
